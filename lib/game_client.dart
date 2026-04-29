@@ -20,11 +20,11 @@ class GameState {
 
   /// Stato iniziale "vuoto"
   factory GameState.empty() => GameState(
-        board: List.generate(3, (_) => List.filled(3, "")),
-        turn: "X",
-        winner: "",
-        draw: false,
-      );
+    board: List.generate(3, (_) => List.filled(3, "")),
+    turn: "X",
+    winner: "",
+    draw: false,
+  );
 
   /// Costruisce GameState da JSON (messaggio STATE del server)
   factory GameState.fromJson(Map<String, dynamic> json) {
@@ -47,10 +47,27 @@ class GameState {
 /// - move/reset: invio richieste
 class GameClient {
   Socket? _socket;
+  final List<Map<String, dynamic>> _pendingMessages = [];
 
   /// StreamController broadcast:
   /// broadcast = più listener possono ascoltare i messaggi (utile in UI)
   final _incoming = StreamController<Map<String, dynamic>>.broadcast();
+  bool _hasListener = false;
+
+  GameClient() {
+    _incoming.onListen = () {
+      if (!_hasListener) {
+        _hasListener = true;
+        // Invia i messaggi in sospeso in modo asincrono
+        Future.microtask(() {
+          for (final msg in _pendingMessages) {
+            _incoming.add(msg);
+          }
+          _pendingMessages.clear();
+        });
+      }
+    };
+  }
 
   Stream<Map<String, dynamic>> get messages => _incoming.stream;
 
@@ -66,19 +83,30 @@ class GameClient {
         .cast<List<int>>()
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) {
-      try {
-        final msg = jsonDecode(line) as Map<String, dynamic>;
-        _incoming.add(msg); // inoltra messaggi alla UI
-      } catch (_) {
-        // se arriva qualcosa di non-JSON, ignoriamo (opzionale)
-      }
-    }, onDone: () {
-      // Se il server chiude la connessione
-      _incoming.add({"type": "INFO", "message": "Disconnected from server"});
-    }, onError: (e) {
-      _incoming.add({"type": "ERROR", "message": "Socket error: $e"});
-    });
+        .listen(
+          (line) {
+            try {
+              final msg = jsonDecode(line) as Map<String, dynamic>;
+              if (_hasListener) {
+                _incoming.add(msg);
+              } else {
+                _pendingMessages.add(msg);
+              }
+            } catch (_) {
+              // se arriva qualcosa di non-JSON, ignoriamo (opzionale)
+            }
+          },
+          onDone: () {
+            // Se il server chiude la connessione
+            _incoming.add({
+              "type": "INFO",
+              "message": "Disconnected from server",
+            });
+          },
+          onError: (e) {
+            _incoming.add({"type": "ERROR", "message": "Socket error: $e"});
+          },
+        );
 
     // Appena connessi inviamo JOIN con il nome
     send({"type": "JOIN", "name": name});
@@ -86,7 +114,7 @@ class GameClient {
 
   /// Invia un messaggio JSON al server (sempre terminato da \n)
   void send(Map<String, dynamic> msg) {
-    _socket?.write(jsonEncode(msg) + "\n");
+    _socket?.write("${jsonEncode(msg)}\n");
   }
 
   /// Richiesta mossa

@@ -1,6 +1,6 @@
 {
-    "name": "remote_tris",
-    "short_name": "remote_tris",
+    "name": "remotetrisflutter",
+    "short_name": "remotetrisflutter",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
